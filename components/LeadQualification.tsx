@@ -1,35 +1,72 @@
 "use client";
 
-import { useState } from "react";
+import { useState, type FormEvent } from "react";
+import {
+  validateContact,
+  type ContactErrors,
+  type ContactField,
+} from "@/lib/leads";
+
+const contactFields: {
+  name: ContactField;
+  type: string;
+  label: string;
+  autoComplete: string;
+  required: boolean;
+}[] = [
+  { name: "name", type: "text", label: "Your Name", autoComplete: "name", required: true },
+  { name: "email", type: "email", label: "Email Address", autoComplete: "email", required: true },
+  { name: "phone", type: "tel", label: "Phone Number (optional)", autoComplete: "tel", required: false },
+];
 
 export default function LeadQualification() {
   const [loading, setLoading] = useState(false);
   const [result, setResult] = useState("");
+  const [errors, setErrors] = useState<ContactErrors>({});
 
   const [formData, setFormData] = useState({
+    name: "",
+    email: "",
+    phone: "",
     business: "",
     adSpend: "",
     goals: "",
   });
 
-  const handleSubmit = async () => {
+  const handleSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+
+    const { errors: contactErrors } = validateContact(formData);
+    setErrors(contactErrors);
+    if (Object.keys(contactErrors).length > 0) return;
+
     setLoading(true);
+    setResult("");
 
-    const response = await fetch("/api/qualify", {
-      method: "POST",
+    try {
+      const response = await fetch("/api/qualify", {
+        method: "POST",
 
-      headers: {
-        "Content-Type": "application/json",
-      },
+        headers: {
+          "Content-Type": "application/json",
+        },
 
-      body: JSON.stringify(formData),
-    });
+        body: JSON.stringify(formData),
+      });
 
-    const data = await response.json();
+      const data = await response.json();
 
-    setResult(data.result);
-
-    setLoading(false);
+      if (data.errors) {
+        setErrors(data.errors);
+      } else {
+        setResult(data.result);
+      }
+    } catch (error) {
+      console.error(error);
+      setResult("Something went wrong.");
+    } finally {
+      setLoading(false);
+    }
   };
 
   return (
@@ -40,7 +77,40 @@ export default function LeadQualification() {
         AI Growth Audit
       </h2>
 
-      <div className="space-y-4">
+      <form onSubmit={handleSubmit} noValidate className="space-y-4">
+
+        {contactFields.map((field) => (
+          <div key={field.name}>
+            <input
+              type={field.type}
+              name={field.name}
+              placeholder={field.label}
+              aria-label={field.label}
+              autoComplete={field.autoComplete}
+              required={field.required}
+              aria-invalid={Boolean(errors[field.name])}
+              aria-describedby={
+                errors[field.name] ? `audit-${field.name}-error` : undefined
+              }
+              className="w-full rounded-xl bg-white/5 p-4 text-white"
+              onChange={(e) =>
+                setFormData({
+                  ...formData,
+                  [field.name]: e.target.value,
+                })
+              }
+            />
+            {errors[field.name] && (
+              <p
+                id={`audit-${field.name}-error`}
+                role="alert"
+                className="mt-2 text-sm text-red-400"
+              >
+                {errors[field.name]}
+              </p>
+            )}
+          </div>
+        ))}
 
         <input
           type="text"
@@ -79,8 +149,9 @@ export default function LeadQualification() {
         />
 
         <button
-          onClick={handleSubmit}
-          className="rounded-xl bg-orange-500 px-6 py-4 text-white"
+          type="submit"
+          disabled={loading}
+          className="rounded-xl bg-orange-500 px-6 py-4 text-white disabled:opacity-60"
         >
           {loading ? "Analyzing..." : "Get AI Audit"}
         </button>
@@ -90,7 +161,7 @@ export default function LeadQualification() {
             {result}
           </div>
         )}
-      </div>
+      </form>
       </section>
   );
 }
