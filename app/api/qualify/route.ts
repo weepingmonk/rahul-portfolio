@@ -1,5 +1,6 @@
 import { Client } from "@notionhq/client";
 import Groq from "groq-sdk";
+import { toRichText, validateContact } from "@/lib/leads";
 
 const notion = new Client({
   auth: process.env.NOTION_API_KEY,
@@ -12,6 +13,12 @@ const groq = new Groq({
 export async function POST(req: Request) {
   try {
     const body = await req.json();
+
+    const { contact, errors } = validateContact(body ?? {});
+
+    if (Object.keys(errors).length > 0) {
+      return Response.json({ errors }, { status: 400 });
+    }
 
     const prompt = `
     You are an elite performance marketing consultant.
@@ -74,78 +81,44 @@ export async function POST(req: Request) {
       ],
     });
 
+    const analysis = completion.choices[0]?.message?.content || "";
+
     // SAVE TO NOTION
-    await notion.pages.create({
-      parent: {
-        database_id: process.env.NOTION_DATABASE_ID!,
-      },
-
-      properties: {
-        "Business Name": {
-          title: [
-            {
-              text: {
-                content: body.business || "Unknown Business",
-              },
-            },
-          ],
+    // A failed save is logged, but the visitor still gets their audit.
+    try {
+      await notion.pages.create({
+        parent: {
+          database_id: process.env.NOTION_DATABASE_ID!,
         },
 
-        "Business Type": {
-          rich_text: [
-            {
-              text: {
-                content: body.business,
-              },
-            },
-          ],
+        properties: {
+          "Business Name": {
+            title: toRichText(body.business || "Unknown Business"),
+          },
+          "Business Type": { rich_text: toRichText(body.business || "") },
+          "Ad Spend": { rich_text: toRichText(body.adSpend || "") },
+          "Goals": { rich_text: toRichText(body.goals || "") },
+          "AI Analysis": { rich_text: toRichText(analysis) },
+          "Lead Status": { status: { name: "New" } },
         },
 
-        "Ad Spend": {
-          rich_text: [
-            {
-              text: {
-                content: body.adSpend,
-              },
-            },
-          ],
-        },
-
-        "Goals": {
-          rich_text: [
-            {
-              text: {
-                content: body.goals,
-              },
-            },
-          ],
-        },
-
-        "AI Analysis": {
-          rich_text: [
-            {
-              text: {
-                content:
-    (
-    completion.choices[0]?.message?.content || ""
-    ).slice(0, 1900),
-              },
-            },
-          ],
-        },
-
-        "Lead Status": {
-  status: {
-    name: "New",
-  },
-},
-      },
-    });
+        // Contact details go in the page body because Notion rejects the whole
+        // page if a property doesn't exist in the database.
+        children: [
+          { heading_2: { rich_text: toRichText("Contact details") } },
+          ...[
+            `Name: ${contact.name}`,
+            `Email: ${contact.email}`,
+            `Phone: ${contact.phone || "Not provided"}`,
+          ].map((line) => ({ paragraph: { rich_text: toRichText(line) } })),
+        ],
+      });
+    } catch (error) {
+      console.error("NOTION SAVE ERROR:", error);
+    }
 
     return Response.json({
-      result:
-        completion.choices[0]?.message?.content ||
-        "No analysis available.",
+      result: analysis || "No analysis available.",
     });
 
   }catch (error) {
